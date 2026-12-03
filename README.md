@@ -2,8 +2,8 @@
 
 南方电网电费数据的 Home Assistant 自定义集成——面向深圳用户的社区修复版。
 
-[![Release](https://img.shields.io/github/v/release/yangyiLTS/china_southern_power_grid_stat)](https://github.com/yangyiLTS/china_southern_power_grid_stat/releases)
-[![Tests](https://github.com/yangyiLTS/china_southern_power_grid_stat/actions/workflows/test.yml/badge.svg)](https://github.com/yangyiLTS/china_southern_power_grid_stat/actions/workflows/test.yml)
+[![Release](https://img.shields.io/github/v/release/yeiloo/china_southern_power_grid_stat)](https://github.com/yeiloo/china_southern_power_grid_stat/releases)
+[![Tests](https://github.com/yeiloo/china_southern_power_grid_stat/actions/workflows/test.yml/badge.svg)](https://github.com/yeiloo/china_southern_power_grid_stat/actions/workflows/test.yml)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 
 > [!IMPORTANT]
@@ -68,7 +68,7 @@
 ### HACS 自定义仓库
 
 1. 在 HACS 中打开“自定义仓库”。
-2. 添加 `https://github.com/yangyiLTS/china_southern_power_grid_stat`，类别选择
+2. 添加 `https://github.com/yeiloo/china_southern_power_grid_stat`，类别选择
    `Integration`。
 3. 安装后重启 Home Assistant。
 
@@ -83,7 +83,7 @@
 
 ### 手动安装
 
-从 [Releases](https://github.com/yangyiLTS/china_southern_power_grid_stat/releases)
+从 [Releases](https://github.com/yeiloo/china_southern_power_grid_stat/releases)
 下载发布包，将其中的 `china_southern_power_grid_stat` 目录复制到：
 
 ```text
