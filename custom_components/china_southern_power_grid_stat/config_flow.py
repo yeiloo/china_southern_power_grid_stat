@@ -33,10 +33,12 @@ from .const import (
     CONF_GENERAL_ERROR,
     CONF_LOGIN_TYPE,
     CONF_SETTINGS,
+    CONF_SHENZHEN_MULTI_PERSON_MODE,
     CONF_SHENZHEN_TARIFF_ESTIMATE,
     CONF_SMS_CODE,
     CONF_UPDATE_INTERVAL,
     CONF_UPDATED_AT,
+    DEFAULT_SHENZHEN_MULTI_PERSON_MODE,
     DEFAULT_SHENZHEN_TARIFF_ESTIMATE,
     DEFAULT_UPDATE_INTERVAL,
     DOMAIN,
@@ -618,6 +620,12 @@ class CSGOptionsFlowHandler(config_entries.OptionsFlow):
                 DEFAULT_SHENZHEN_TARIFF_ESTIMATE,
             )
         )
+        multi_person_mode = str(
+            settings.get(
+                CONF_SHENZHEN_MULTI_PERSON_MODE,
+                DEFAULT_SHENZHEN_MULTI_PERSON_MODE,
+            )
+        )
         schema = vol.Schema(
             {
                 vol.Required(CONF_UPDATE_INTERVAL, default=update_interval): vol.All(
@@ -627,6 +635,16 @@ class CSGOptionsFlowHandler(config_entries.OptionsFlow):
                     CONF_SHENZHEN_TARIFF_ESTIMATE,
                     default=shenzhen_tariff_estimate,
                 ): bool,
+                vol.Optional(
+                    CONF_SHENZHEN_MULTI_PERSON_MODE,
+                    default=multi_person_mode,
+                ): vol.In(
+                    {
+                        "auto": "自动检测（按官方月电费拟合）",
+                        "off": "关闭（标准阶梯基数）",
+                        "on": "开启（一户多人口，第一档基数 +100 kWh/月）",
+                    }
+                ),
             }
         )
         if user_input is None:
@@ -639,6 +657,12 @@ class CSGOptionsFlowHandler(config_entries.OptionsFlow):
             user_input.get(
                 CONF_SHENZHEN_TARIFF_ESTIMATE,
                 DEFAULT_SHENZHEN_TARIFF_ESTIMATE,
+            )
+        )
+        new_settings[CONF_SHENZHEN_MULTI_PERSON_MODE] = str(
+            user_input.get(
+                CONF_SHENZHEN_MULTI_PERSON_MODE,
+                DEFAULT_SHENZHEN_MULTI_PERSON_MODE,
             )
         )
         new_data[CONF_SETTINGS] = new_settings

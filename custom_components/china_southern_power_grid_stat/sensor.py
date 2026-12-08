@@ -34,9 +34,12 @@ from .const import (
     ATTR_KEY_COST_ESTIMATED,
     ATTR_KEY_COST_SOURCE,
     ATTR_KEY_CURRENT_LADDER_START_DATE,
+    ATTR_KEY_FIRST_TIER_BONUS_KWH,
+    ATTR_KEY_FIRST_TIER_BONUS_SOURCE,
     ATTR_KEY_HISTORY_BY_MONTH,
     ATTR_KEY_LAST_MONTH_BY_DAY,
     ATTR_KEY_LAST_YEAR_BY_MONTH,
+    ATTR_KEY_LATEST_DAY_COST_META,
     ATTR_KEY_LATEST_DAY_DATE,
     ATTR_KEY_TARIFF_FIRST_TIER_LIMIT_KWH,
     ATTR_KEY_TARIFF_SEASON,
@@ -49,15 +52,19 @@ from .const import (
     CONF_ELE_ACCOUNTS,
     CONF_LOGIN_TYPE,
     CONF_SETTINGS,
+    CONF_SHENZHEN_MULTI_PERSON_MODE,
     CONF_SHENZHEN_TARIFF_ESTIMATE,
     CONF_UPDATE_INTERVAL,
     DATA_KEY_LAST_UPDATE_DAY,
+    DEFAULT_SHENZHEN_MULTI_PERSON_MODE,
     DEFAULT_SHENZHEN_TARIFF_ESTIMATE,
     DOMAIN,
     HISTORY_YEAR_COUNT,
     SETTING_LAST_MONTH_UPDATE_DAY_THRESHOLD,
     SETTING_LAST_YEAR_UPDATE_DAY_THRESHOLD,
     SETTING_UPDATE_TIMEOUT,
+    SHENZHEN_MULTI_PERSON_MODE_OFF,
+    SHENZHEN_MULTI_PERSON_MODE_ON,
     STATE_UPDATE_UNCHANGED,
     SUFFIX_ARR,
     SUFFIX_BAL,
@@ -98,6 +105,7 @@ from .csg_client.const import AREACODE_SHENZHEN_PREFIX
 from .shenzhen_tariff import (
     DAILY_CHARGE_SOURCE_API,
     DAILY_CHARGE_SOURCE_ESTIMATE,
+    MULTI_PERSON_FIRST_TIER_BONUS_KWH,
     SHENZHEN_TARIFF_SOURCE,
     calculate_shenzhen_daily_costs,
     calculate_shenzhen_residential_tariff,
@@ -147,7 +155,10 @@ async def async_setup_entry(
                 coordinator,
                 ele_account_number,
                 SUFFIX_LATEST_DAY_COST,
-                extra_state_attributes_key=ATTR_KEY_LATEST_DAY_DATE,
+                extra_state_attributes_key=(
+                    ATTR_KEY_LATEST_DAY_DATE,
+                    ATTR_KEY_LATEST_DAY_COST_META,
+                ),
             ),
             # this year's total energy, with extra attributes about monthly usage
             CSGEnergySensor(
@@ -405,6 +416,8 @@ class CSGCoordinator(DataUpdateCoordinator):
         self._this_month_update_completed_flag = asyncio.Event()
         self._gathered_data = {}
         self._historical_months = {}
+        # account number -> (first-tier bonus kWh, where it came from)
+        self._first_tier_bonus: dict[str, tuple[float, str]] = {}
 
     def _shenzhen_tariff_estimate_enabled(
         self, account: CSGElectricityAccount
@@ -434,9 +447,10 @@ class CSGCoordinator(DataUpdateCoordinator):
         ):
             return total_cost, by_day, None, {}
 
+        bonus_kwh, bonus_source = self._first_tier_bonus_for(account)
         try:
             calculation = calculate_shenzhen_residential_tariff(
-                year_month[1], total_kwh
+                year_month[1], total_kwh, bonus_kwh
             )
         except (ArithmeticError, TypeError, ValueError) as exc:
             _LOGGER.warning(
@@ -451,6 +465,7 @@ class CSGCoordinator(DataUpdateCoordinator):
                     year_month,
                     by_day,
                     preserve_existing_charges=True,
+                    first_tier_bonus_kwh=bonus_kwh,
                 )
             except (ArithmeticError, TypeError, ValueError) as exc:
                 _LOGGER.warning(
@@ -479,8 +494,162 @@ class CSGCoordinator(DataUpdateCoordinator):
             ATTR_KEY_TARIFF_SECOND_TIER_LIMIT_KWH: (
                 calculation.second_tier_limit_kwh
             ),
+            ATTR_KEY_FIRST_TIER_BONUS_KWH: calculation.first_tier_bonus_kwh,
+            ATTR_KEY_FIRST_TIER_BONUS_SOURCE: bonus_source,
         }
         return total_cost, by_day, calculation, attributes
+
+    def _first_tier_bonus_for(
+        self, account: CSGElectricityAccount
+    ) -> tuple[float, str]:
+        """Return the first-tier bonus kWh and where the value came from."""
+        return self._first_tier_bonus.get(
+            account.account_number, (0.0, "auto_standard")
+        )
+
+    def _history_rows(self, account_number: str) -> list[dict[str, Any]]:
+        """Return the merged official monthly rows of an account."""
+        attribute_data = self._gathered_data.get(account_number, {}).get(
+            ATTR_KEY_HISTORY_BY_MONTH
+        )
+        rows = (
+            attribute_data.get(ATTR_KEY_HISTORY_BY_MONTH)
+            if isinstance(attribute_data, dict)
+            else None
+        )
+        return rows if isinstance(rows, list) else []
+
+    def _refresh_first_tier_bonus(self, account: CSGElectricityAccount) -> None:
+        """Resolve the tier base of an account, detecting the discount if asked."""
+        settings = self._config.get(CONF_SETTINGS, {})
+        mode = str(
+            settings.get(
+                CONF_SHENZHEN_MULTI_PERSON_MODE,
+                DEFAULT_SHENZHEN_MULTI_PERSON_MODE,
+            )
+        )
+        bonus = float(MULTI_PERSON_FIRST_TIER_BONUS_KWH)
+        if mode == SHENZHEN_MULTI_PERSON_MODE_ON:
+            self._first_tier_bonus[account.account_number] = (bonus, "configured")
+            return
+        if mode == SHENZHEN_MULTI_PERSON_MODE_OFF:
+            self._first_tier_bonus[account.account_number] = (0.0, "configured")
+            return
+
+        detected = self._detect_multi_person_discount(account.account_number)
+        self._first_tier_bonus[account.account_number] = (
+            bonus if detected else 0.0,
+            "auto_detected" if detected else "auto_standard",
+        )
+        _LOGGER.debug(
+            "Account %s multi-resident discount %s (mode auto)",
+            redact_identifier(account.account_number),
+            "detected" if detected else "not detected",
+        )
+
+    def _detect_multi_person_discount(self, account_number: str) -> bool:
+        """Tell from the official monthly charges which tier base applies.
+
+        A household with the one-household-multiple-residents discount is billed
+        with every tier boundary 100 kWh higher. Any month that crosses a
+        boundary therefore has a different official charge under the two models,
+        so the newest such month decides; months that stay in the first tier are
+        identical under both and are skipped.
+        """
+        rows = self._history_rows(account_number)
+        if not rows:
+            return False
+
+        bonus = float(MULTI_PERSON_FIRST_TIER_BONUS_KWH)
+        for row in reversed(rows):
+            if not isinstance(row, dict):
+                continue
+            charge = row.get(WF_ATTR_CHARGE)
+            usage = row.get(WF_ATTR_KWH)
+            month_key = str(row.get(WF_ATTR_MONTH) or "")
+            if charge is None or usage is None:
+                continue
+            if charge in (STATE_UNAVAILABLE, STATE_UPDATE_UNCHANGED):
+                continue
+            if usage in (STATE_UNAVAILABLE, STATE_UPDATE_UNCHANGED):
+                continue
+            if len(month_key) != 7 or month_key[4] != "-":
+                continue
+            try:
+                month = int(month_key[5:7])
+                usage_kwh = float(usage)
+                official = float(charge)
+                standard = calculate_shenzhen_residential_tariff(month, usage_kwh)
+                with_bonus = calculate_shenzhen_residential_tariff(
+                    month, usage_kwh, bonus
+                )
+            except (ArithmeticError, TypeError, ValueError):
+                continue
+            if abs(standard.estimated_cost - with_bonus.estimated_cost) < 0.005:
+                # Same charge under both models, the month cannot tell them apart
+                continue
+            if abs(official - with_bonus.estimated_cost) <= 0.02:
+                return True
+            if abs(official - standard.estimated_cost) <= 0.02:
+                return False
+        return False
+
+    def _official_monthly_charge(
+        self, account_number: str, year_month: tuple[int, int]
+    ) -> Any:
+        """Return the official charge of a billing month from annual analysis."""
+        rows = self._history_rows(account_number)
+        month_key = f"{year_month[0]:04d}-{year_month[1]:02d}"
+        for row in rows:
+            if not isinstance(row, dict) or row.get(WF_ATTR_MONTH) != month_key:
+                continue
+            charge = row.get(WF_ATTR_CHARGE)
+            if _is_available_value(charge):
+                return charge
+        return None
+
+    def _prefer_official_monthly_charges(self, account: CSGElectricityAccount) -> None:
+        """Replace an estimated monthly charge with the official one when billed.
+
+        The monthly endpoint omits the charge on some accounts while the annual
+        analysis still holds the official amount of every completed month, so a
+        local estimate must never hide an official figure.
+        """
+        account_number = account.account_number
+        gathered = self._gathered_data.get(account_number, {})
+        for suffix, attribute_key, year_month in (
+            (SUFFIX_THIS_MONTH_COST, ATTR_KEY_THIS_MONTH_BY_DAY, self._this_month_ym),
+            (SUFFIX_LAST_MONTH_COST, ATTR_KEY_LAST_MONTH_BY_DAY, self._last_month_ym),
+        ):
+            if year_month is None:
+                continue
+            current_value = gathered.get(suffix)
+            if current_value == STATE_UPDATE_UNCHANGED:
+                # This month was not fetched in this run, keep the last value
+                continue
+            official = self._official_monthly_charge(account_number, year_month)
+            if official is None:
+                continue
+            attributes = gathered.get(attribute_key)
+            if _is_available_value(current_value) and not (
+                isinstance(attributes, dict)
+                and attributes.get(ATTR_KEY_COST_ESTIMATED)
+            ):
+                # Already an official value, nothing to correct
+                continue
+            gathered[suffix] = official
+            if isinstance(attributes, dict):
+                attributes[ATTR_KEY_COST_SOURCE] = DAILY_CHARGE_SOURCE_API
+                attributes[ATTR_KEY_COST_ESTIMATED] = False
+                attributes[ATTR_KEY_BILLING_MONTH] = (
+                    f"{year_month[0]:04d}-{year_month[1]:02d}"
+                )
+            _LOGGER.debug(
+                "Using the official charge of %04d-%02d for account %s",
+                year_month[0],
+                year_month[1],
+                redact_identifier(account_number),
+            )
 
     async def _async_refresh_client(self):
         """Refresh the client, update the user data.
@@ -859,6 +1028,8 @@ class CSGCoordinator(DataUpdateCoordinator):
             ATTR_KEY_TARIFF_SEASON,
             ATTR_KEY_TARIFF_FIRST_TIER_LIMIT_KWH,
             ATTR_KEY_TARIFF_SECOND_TIER_LIMIT_KWH,
+            ATTR_KEY_FIRST_TIER_BONUS_KWH,
+            ATTR_KEY_FIRST_TIER_BONUS_SOURCE,
         ):
             if attribute_key in tariff_attributes:
                 ladder_attributes[attribute_key] = tariff_attributes[attribute_key]
@@ -956,6 +1127,7 @@ class CSGCoordinator(DataUpdateCoordinator):
             ATTR_KEY_LAST_MONTH_BY_DAY
         ][ATTR_KEY_LAST_MONTH_BY_DAY]
 
+        latest_day_cost_meta: dict[str, Any] = {}
         if (
             this_month_by_day == STATE_UNAVAILABLE
             and last_month_by_day == STATE_UNAVAILABLE
@@ -971,6 +1143,14 @@ class CSGCoordinator(DataUpdateCoordinator):
                     this_month_by_day[-1].get(WF_ATTR_CHARGE) or STATE_UNAVAILABLE
                 )
                 latest_day_date = this_month_by_day[-1][WF_ATTR_DATE]
+                latest_day_cost_meta = {
+                    ATTR_KEY_COST_ESTIMATED: bool(
+                        this_month_by_day[-1].get(ATTR_KEY_COST_ESTIMATED, False)
+                    ),
+                    ATTR_KEY_COST_SOURCE: this_month_by_day[-1].get(
+                        ATTR_KEY_COST_SOURCE, DAILY_CHARGE_SOURCE_API
+                    ),
+                }
             else:
                 # this month isn't available yet (typically during the first 3 days)
                 # let's try last month
@@ -1002,6 +1182,9 @@ class CSGCoordinator(DataUpdateCoordinator):
         self._gathered_data[account.account_number][ATTR_KEY_LATEST_DAY_DATE] = {
             ATTR_KEY_LATEST_DAY_DATE: latest_day_date
         }
+        self._gathered_data[account.account_number][
+            ATTR_KEY_LATEST_DAY_COST_META
+        ] = latest_day_cost_meta
 
     def _update_states(self):
         current_dt = datetime.datetime.now()
@@ -1081,11 +1264,18 @@ class CSGCoordinator(DataUpdateCoordinator):
             self._async_update_yesterday_kwh(account),
             self._async_update_this_year_stats(account),
             self._async_update_last_year_stats(account),
+            return_exceptions=True,
+        )
+        # The official monthly charges decide which tier base applies, so the
+        # history has to be merged before the month estimates are calculated
+        await self._async_update_historical_stats(account)
+        self._refresh_first_tier_bonus(account)
+        await asyncio.gather(
             self._async_update_this_month_stats_and_ladder(account),
             self._async_update_last_month_stats(account),
             return_exceptions=True,
         )
-        await self._async_update_historical_stats(account)
+        self._prefer_official_monthly_charges(account)
         try:
             self._update_latest_day(account)
         except Exception as exc:  # pylint: disable=broad-except

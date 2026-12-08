@@ -25,6 +25,10 @@ SUMMER_SECOND_TIER_LIMIT = Decimal("600")
 NON_SUMMER_FIRST_TIER_LIMIT = Decimal("200")
 NON_SUMMER_SECOND_TIER_LIMIT = Decimal("400")
 
+# Shenzhen grants a "one household, multiple residents" (一户多人口) household
+# 100 kWh more per month on every tier boundary of the residential ladder.
+MULTI_PERSON_FIRST_TIER_BONUS_KWH = Decimal("100")
+
 MONEY_QUANTUM = Decimal("0.01")
 TARIFF_DISPLAY_QUANTUM = Decimal("0.0001")
 
@@ -44,6 +48,7 @@ class ShenzhenTariffCalculation:
     season: str
     first_tier_limit_kwh: float
     second_tier_limit_kwh: float
+    first_tier_bonus_kwh: float = 0.0
 
 
 def _validate_month(month: int) -> None:
@@ -60,11 +65,28 @@ def _usage_decimal(consumption_kwh: int | float | str | Decimal) -> Decimal:
     return usage
 
 
-def _tariff_limits(month: int) -> tuple[Decimal, Decimal, str]:
+def _tariff_limits(
+    month: int,
+    first_tier_bonus_kwh: int | float | str | Decimal = 0,
+) -> tuple[Decimal, Decimal, str]:
     _validate_month(month)
+    bonus = Decimal(str(first_tier_bonus_kwh))
+    if not bonus.is_finite() or bonus < 0:
+        raise ValueError(
+            f"first_tier_bonus_kwh must be a finite non-negative number, "
+            f"got {first_tier_bonus_kwh}"
+        )
     if month in SUMMER_MONTHS:
-        return SUMMER_FIRST_TIER_LIMIT, SUMMER_SECOND_TIER_LIMIT, "summer"
-    return NON_SUMMER_FIRST_TIER_LIMIT, NON_SUMMER_SECOND_TIER_LIMIT, "non_summer"
+        return (
+            SUMMER_FIRST_TIER_LIMIT + bonus,
+            SUMMER_SECOND_TIER_LIMIT + bonus,
+            "summer",
+        )
+    return (
+        NON_SUMMER_FIRST_TIER_LIMIT + bonus,
+        NON_SUMMER_SECOND_TIER_LIMIT + bonus,
+        "non_summer",
+    )
 
 
 def _progressive_cost(
@@ -85,15 +107,19 @@ def _progressive_cost(
 
 
 def calculate_shenzhen_residential_tariff(
-    month: int, consumption_kwh: int | float | str | Decimal
+    month: int,
+    consumption_kwh: int | float | str | Decimal,
+    first_tier_bonus_kwh: int | float | str | Decimal = 0,
 ) -> ShenzhenTariffCalculation:
     """Calculate a progressive monthly tariff from cumulative monthly usage.
 
     Tier codes 2, 3 and 4 match the integration's existing values for
-    residential tiers one, two and three.
+    residential tiers one, two and three. ``first_tier_bonus_kwh`` shifts every
+    tier boundary, which is how the one-household-multiple-residents discount
+    (第一档电量基数每月增加 100 千瓦时) is applied.
     """
     usage = _usage_decimal(consumption_kwh)
-    first_limit, second_limit, season = _tariff_limits(month)
+    first_limit, second_limit, season = _tariff_limits(month, first_tier_bonus_kwh)
 
     if usage <= first_limit:
         tier_code = 2
@@ -125,6 +151,7 @@ def calculate_shenzhen_residential_tariff(
         season=season,
         first_tier_limit_kwh=float(first_limit),
         second_tier_limit_kwh=float(second_limit),
+        first_tier_bonus_kwh=float(Decimal(str(first_tier_bonus_kwh))),
     )
 
 
@@ -133,6 +160,7 @@ def calculate_shenzhen_daily_costs(
     daily_usage: Sequence[Mapping[str, Any]],
     *,
     preserve_existing_charges: bool = True,
+    first_tier_bonus_kwh: int | float | str | Decimal = 0,
 ) -> list[dict[str, Any]]:
     """Fill missing daily charges from cumulative progressive monthly cost.
 
@@ -146,7 +174,7 @@ def calculate_shenzhen_daily_costs(
     if year < 1:
         raise ValueError(f"year must be positive, got {year}")
 
-    first_limit, second_limit, _ = _tariff_limits(month)
+    first_limit, second_limit, _ = _tariff_limits(month, first_tier_bonus_kwh)
     cumulative_usage = Decimal("0")
     previous_rounded_cost = Decimal("0")
     seen_dates: set[str] = set()
@@ -177,7 +205,9 @@ def calculate_shenzhen_daily_costs(
         estimated_daily_charge = rounded_cumulative_cost - previous_rounded_cost
         previous_rounded_cost = rounded_cumulative_cost
 
-        tariff_state = calculate_shenzhen_residential_tariff(month, cumulative_usage)
+        tariff_state = calculate_shenzhen_residential_tariff(
+            month, cumulative_usage, first_tier_bonus_kwh
+        )
         existing_charge = record.get("charge")
         use_existing_charge = preserve_existing_charges and not (
             existing_charge is None
