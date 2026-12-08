@@ -17,6 +17,7 @@ CONF_API_PROFILE = "api_profile"
 CONF_ELE_ACCOUNTS = "accounts"
 CONF_UPDATE_INTERVAL = "update_interval"
 CONF_SHENZHEN_TARIFF_ESTIMATE = "shenzhen_tariff_estimate"
+CONF_SHENZHEN_MULTI_PERSON_MODE = "shenzhen_multi_person_mode"
 CONF_SETTINGS = "settings"
 CONF_UPDATED_AT = "updated_at"
 CONF_ACTION = "action"
@@ -76,6 +77,7 @@ ATTR_KEY_LAST_MONTH_BY_DAY = "last_month_by_day"
 ATTR_KEY_LAST_YEAR_BY_MONTH = "last_year_by_month"
 ATTR_KEY_HISTORY_BY_MONTH = "history_by_month"
 ATTR_KEY_LATEST_DAY_DATE = "latest_day_date"
+ATTR_KEY_LATEST_DAY_COST_META = "latest_day_cost_meta"
 ATTR_KEY_CURRENT_LADDER_START_DATE = "current_ladder_start_date"
 ATTR_KEY_BILLING_MONTH = "billing_month"
 ATTR_KEY_COST_ESTIMATED = "cost_estimated"
@@ -84,6 +86,8 @@ ATTR_KEY_TARIFF_SOURCE = "tariff_source"
 ATTR_KEY_TARIFF_SEASON = "tariff_season"
 ATTR_KEY_TARIFF_FIRST_TIER_LIMIT_KWH = "tariff_first_tier_limit_kwh"
 ATTR_KEY_TARIFF_SECOND_TIER_LIMIT_KWH = "tariff_second_tier_limit_kwh"
+ATTR_KEY_FIRST_TIER_BONUS_KWH = "tariff_first_tier_bonus_kwh"
+ATTR_KEY_FIRST_TIER_BONUS_SOURCE = "first_tier_bonus_source"
 
 STATE_UPDATE_UNCHANGED = "unchanged"
 DATA_KEY_LAST_UPDATE_DAY = "last_update_day"
@@ -102,6 +106,11 @@ HISTORY_YEAR_COUNT = 4
 # defaults
 DEFAULT_UPDATE_INTERVAL = timedelta(hours=4).seconds
 DEFAULT_SHENZHEN_TARIFF_ESTIMATE = False
+# auto: fit the official monthly charges, off: standard tiers, on: always add
+SHENZHEN_MULTI_PERSON_MODE_AUTO = "auto"
+SHENZHEN_MULTI_PERSON_MODE_OFF = "off"
+SHENZHEN_MULTI_PERSON_MODE_ON = "on"
+DEFAULT_SHENZHEN_MULTI_PERSON_MODE = SHENZHEN_MULTI_PERSON_MODE_AUTO
 
 
 def redact_identifier(value: object) -> str:

@@ -178,3 +178,36 @@ def test_cross_month_and_duplicate_daily_rows_are_rejected():
                 {"date": "2026-09-01", "kwh": 2},
             ],
         )
+
+
+def test_multi_person_discount_shifts_every_tier_boundary():
+    """Official bills of a real account: 673 kWh billed 508.01 CNY in November."""
+    standard = calculate_shenzhen_residential_tariff(11, 673)
+    with_bonus = calculate_shenzhen_residential_tariff(11, 673, 100)
+    assert standard.estimated_cost == 538.01
+    assert with_bonus.estimated_cost == 508.01
+    assert with_bonus.first_tier_limit_kwh == 300
+    assert with_bonus.second_tier_limit_kwh == 500
+    assert with_bonus.first_tier_bonus_kwh == 100
+
+
+def test_multi_person_discount_summer_boundaries():
+    result = calculate_shenzhen_residential_tariff(6, 1263, 100)
+    assert result.first_tier_limit_kwh == 360
+    assert result.second_tier_limit_kwh == 700
+    assert result.estimated_cost == 1023.10
+
+
+def test_multi_person_discount_rejects_invalid_bonus():
+    with pytest.raises(ValueError):
+        calculate_shenzhen_residential_tariff(11, 673, -1)
+
+
+def test_daily_costs_follow_the_first_tier_bonus():
+    by_day = calculate_shenzhen_daily_costs(
+        (2026, 11),
+        [{"date": "2026-11-01", "kwh": 673.0}],
+        first_tier_bonus_kwh=100,
+    )
+    assert by_day[0]["charge"] == 508.01
+    assert by_day[0]["cost_estimated"] is True
