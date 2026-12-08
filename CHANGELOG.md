@@ -4,6 +4,26 @@ All notable changes to this maintained fork are documented here. The format is
 based on Keep a Changelog and releases follow semantic versioning where the
 upstream component version permits it.
 
+## [Unreleased]
+
+### Added
+
+- Add a `shenzhen_multi_person_mode` option for the one-household-multiple-residents
+  discount (every tier boundary 100 kWh higher). The default `auto` mode fits the
+  official monthly charges to decide which tier base applies; `on` and `off`
+  force it. The resolved base is exposed as `tariff_first_tier_bonus_kwh` and
+  `first_tier_bonus_source`.
+- Expose `cost_estimated` and `cost_source` on the latest-day cost sensor, so an
+  estimated daily charge is never presented as an official one.
+
+### Fixed
+
+- Prefer the official monthly charge from the annual analysis over the local
+  estimate when the monthly endpoint omits it. The estimate is now only used for
+  months CSG has not billed yet.
+- Read the account history before the monthly estimates are calculated, so the
+  tier base and the official monthly charges are known in the same refresh.
+
 ## [1.4.1] - 2026-09-08
 
 ### Added
